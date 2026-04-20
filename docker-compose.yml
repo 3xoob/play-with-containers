@@ -1,0 +1,142 @@
+services:
+  inventory-db:
+    build:
+      context: ./inventory-db
+    image: inventory-db
+    restart: on-failure
+    environment:
+      POSTGRES_DB: ${INVENTORY_DB_NAME}
+      POSTGRES_USER: ${INVENTORY_DB_USER}
+      POSTGRES_PASSWORD: ${INVENTORY_DB_PASSWORD}
+      POSTGRES_PORT: "5432"
+    volumes:
+      - inventory-db:/var/lib/postgresql/data
+    expose:
+      - "5432"
+    networks:
+      - microservices-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${INVENTORY_DB_USER} -d ${INVENTORY_DB_NAME} -p 5432 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  billing-db:
+    build:
+      context: ./billing-db
+    image: billing-db
+    restart: on-failure
+    environment:
+      POSTGRES_DB: ${BILLING_DB_NAME}
+      POSTGRES_USER: ${BILLING_DB_USER}
+      POSTGRES_PASSWORD: ${BILLING_DB_PASSWORD}
+      POSTGRES_PORT: "5432"
+    volumes:
+      - billing-db:/var/lib/postgresql/data
+    expose:
+      - "5432"
+    networks:
+      - microservices-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${BILLING_DB_USER} -d ${BILLING_DB_NAME} -p 5432 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  rabbit-queue:
+    build:
+      context: ./rabbit-queue
+    image: rabbit-queue
+    restart: on-failure
+    environment:
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+    expose:
+      - "5672"
+    networks:
+      - microservices-net
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  inventory-app:
+    build:
+      context: ./inventory-app
+    image: inventory-app
+    restart: on-failure
+    depends_on:
+      inventory-db:
+        condition: service_healthy
+    environment:
+      INVENTORY_HOST: ${INVENTORY_HOST}
+      INVENTORY_PORT: ${INVENTORY_PORT}
+      INVENTORY_DB_HOST: ${INVENTORY_DB_HOST}
+      INVENTORY_DB_PORT: ${INVENTORY_DB_PORT}
+      INVENTORY_DB_NAME: ${INVENTORY_DB_NAME}
+      INVENTORY_DB_USER: ${INVENTORY_DB_USER}
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD}
+    expose:
+      - "8080"
+    networks:
+      - microservices-net
+
+  billing-app:
+    build:
+      context: ./billing-app
+    image: billing-app
+    restart: on-failure
+    depends_on:
+      billing-db:
+        condition: service_healthy
+      rabbit-queue:
+        condition: service_healthy
+    environment:
+      BILLING_DB_HOST: ${BILLING_DB_HOST}
+      BILLING_DB_PORT: ${BILLING_DB_PORT}
+      BILLING_DB_NAME: ${BILLING_DB_NAME}
+      BILLING_DB_USER: ${BILLING_DB_USER}
+      BILLING_DB_PASSWORD: ${BILLING_DB_PASSWORD}
+      RABBITMQ_HOST: ${RABBITMQ_HOST}
+      RABBITMQ_PORT: ${RABBITMQ_PORT}
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_QUEUE: ${RABBITMQ_QUEUE}
+    networks:
+      - microservices-net
+
+  api-gateway-app:
+    build:
+      context: ./api-gateway-app
+    image: api-gateway-app
+    restart: on-failure
+    depends_on:
+      inventory-app:
+        condition: service_started
+      rabbit-queue:
+        condition: service_healthy
+    environment:
+      GATEWAY_HOST: ${GATEWAY_HOST}
+      GATEWAY_PORT: ${GATEWAY_PORT}
+      INVENTORY_API_URL: ${INVENTORY_API_URL}
+      RABBITMQ_HOST: ${RABBITMQ_HOST}
+      RABBITMQ_PORT: ${RABBITMQ_PORT}
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_QUEUE: ${RABBITMQ_QUEUE}
+    ports:
+      - "3000:3000"
+    volumes:
+      - api-gateway-app:/var/log/api-gateway
+    networks:
+      - microservices-net
+
+networks:
+  microservices-net:
+    driver: bridge
+
+volumes:
+  inventory-db:
+  billing-db:
+  api-gateway-app:
