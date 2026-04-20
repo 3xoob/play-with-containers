@@ -48,6 +48,31 @@ Update credentials in `.env` before launching.
 
 Sensitive values are not committed. `.env` is ignored in `.gitignore`.
 
+### Environment Variables
+
+| Variable | Description | Example |
+|---|---|---|
+| `GATEWAY_HOST` | API gateway bind host | `0.0.0.0` |
+| `GATEWAY_PORT` | API gateway bind port | `3000` |
+| `INVENTORY_HOST` | Inventory app bind host | `0.0.0.0` |
+| `INVENTORY_PORT` | Inventory app bind port | `8080` |
+| `INVENTORY_DB_HOST` | Inventory DB service hostname | `inventory-db` |
+| `INVENTORY_DB_PORT` | Inventory DB port | `5432` |
+| `INVENTORY_DB_NAME` | Inventory database name | `movies_db` |
+| `INVENTORY_DB_USER` | Inventory DB user | `inventory_user` |
+| `INVENTORY_DB_PASSWORD` | Inventory DB password | `change_me_inventory` |
+| `INVENTORY_API_URL` | Gateway target for inventory app | `http://inventory-app:8080` |
+| `BILLING_DB_HOST` | Billing DB service hostname | `billing-db` |
+| `BILLING_DB_PORT` | Billing DB port | `5432` |
+| `BILLING_DB_NAME` | Billing database name | `billing_db` |
+| `BILLING_DB_USER` | Billing DB user | `billing_user` |
+| `BILLING_DB_PASSWORD` | Billing DB password | `change_me_billing` |
+| `RABBITMQ_HOST` | RabbitMQ service hostname | `rabbit-queue` |
+| `RABBITMQ_PORT` | RabbitMQ service port | `5672` |
+| `RABBITMQ_USER` | RabbitMQ username | `guest` |
+| `RABBITMQ_PASSWORD` | RabbitMQ password | `guest` |
+| `RABBITMQ_QUEUE` | Billing queue name | `billing_queue` |
+
 ## Build and Run
 
 From repository root:
@@ -101,6 +126,53 @@ The script checks:
 - movie endpoints through gateway
 - billing publish/consume persistence to `billing-db.orders`
 - gateway log file existence in mounted volume
+
+## Manual Audit Verification
+
+Use these commands during audit to quickly prove expected behavior:
+
+```bash
+# Start all services
+docker compose up --build -d
+
+# Check service state and published ports
+docker compose ps
+
+# Confirm restart policy for each container
+docker ps --format "{{.Names}}" | while read -r c; do
+  printf "%s -> " "$c"
+  docker inspect -f "{{ .HostConfig.RestartPolicy.Name }} {{ .HostConfig.RestartPolicy.MaximumRetryCount }}" "$c"
+done
+
+# Check required volumes
+docker volume ls | grep "play-with-containers_"
+
+# Inventory API through gateway
+curl -i http://localhost:3000/api/movies
+curl -i -X POST http://localhost:3000/api/movies \
+  -H "Content-Type: application/json" \
+  -d '{"title":"A new movie","description":"Very short description"}'
+
+# Billing API through gateway
+curl -i -X POST http://localhost:3000/api/billing \
+  -H "Content-Type: application/json" \
+  -d '{"user_id":"20","number_of_items":"99","total_amount":"250"}'
+```
+
+Queue behavior validation when consumer is down:
+
+```bash
+# Stop consumer
+docker compose stop billing-app
+
+# Publish billing message (should still return 200)
+curl -i -X POST http://localhost:3000/api/billing \
+  -H "Content-Type: application/json" \
+  -d '{"user_id":"22","number_of_items":"10","total_amount":"50"}'
+
+# Start consumer again and let it process queued messages
+docker compose start billing-app
+```
 
 ## Volumes
 
@@ -180,3 +252,12 @@ Expected response:
 - All service images are built locally from custom Dockerfiles.
 - No pre-built app/DB/RabbitMQ images are used.
 - Base image for containers: `debian:12-slim`.
+
+## Compliance Checklist
+
+- Infrastructure lifecycle is fully managed by `docker compose`.
+- There is one Dockerfile per service/container.
+- All images are custom-built with service-matching names.
+- Only `api-gateway-app` is exposed to the host (`3000`).
+- Required named volumes are configured for both databases and gateway logs.
+- Secrets are externalized to `.env`, and `.env` is ignored by git.
